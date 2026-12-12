@@ -34,7 +34,7 @@
 ## Quick start (nix run)
 
 ```sh
-nix run github:noervthere/Zapret-Turkey-Configuration-For-Nixos -- install
+nix run github:dodo986/Zapret-Turkey-Configuration-For-Nixos -- install
 ```
 
 The installer will:
@@ -51,14 +51,14 @@ The installer will:
 The default preset set is `discord` + `roblox`. Add more in one command:
 
 ```sh
-nix run github:noervthere/Zapret-Turkey-Configuration-For-Nixos -- \
+nix run github:dodo986/Zapret-Turkey-Configuration-For-Nixos -- \
   install --presets discord,roblox,youtube,twitter,instagram,telegram,tiktok
 ```
 
 Or bypass every domain and never maintain a list:
 
 ```sh
-nix run github:noervthere/Zapret-Turkey-Configuration-For-Nixos -- install --all
+nix run github:dodo986/Zapret-Turkey-Configuration-For-Nixos -- install --all
 ```
 
 Useful installer options:
@@ -84,7 +84,7 @@ declaratively:
 
 ```nix
 {
-  inputs.zapret-turkey.url = "github:noervthere/Zapret-Turkey-Configuration-For-Nixos";
+  inputs.zapret-turkey.url = "github:dodo986/Zapret-Turkey-Configuration-For-Nixos";
   # Optional: reuse your system nixpkgs for the CLI package.
   inputs.zapret-turkey.inputs.nixpkgs.follows = "nixpkgs";
 
@@ -180,7 +180,7 @@ nix run .# -- uninstall
 When the repository is cloned locally, the old command still works:
 
 ```sh
-git clone https://github.com/noervthere/Zapret-Turkey-Configuration-For-Nixos
+git clone https://github.com/dodo986/Zapret-Turkey-Configuration-For-Nixos
 cd Zapret-Turkey-Configuration-For-Nixos
 sudo ./install-zapret.sh
 ```
@@ -234,7 +234,7 @@ services.zapret-turkey.params = [
 ## Uninstall
 
 ```sh
-nix run github:noervthere/Zapret-Turkey-Configuration-For-Nixos -- uninstall
+nix run github:dodo986/Zapret-Turkey-Configuration-For-Nixos -- uninstall
 ```
 
 This removes the import, backs up the two generated files and rebuilds. To

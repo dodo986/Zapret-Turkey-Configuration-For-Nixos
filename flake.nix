@@ -19,7 +19,7 @@
             nativeBuildInputs = [ pkgs.makeWrapper ];
             meta = {
               description = "Install and manage Zapret DPI bypass for Turkey on NixOS";
-              homepage = "https://github.com/noervthere/Zapret-Turkey-Configuration-For-Nixos";
+              homepage = "https://github.com/dodo986/Zapret-Turkey-Configuration-For-Nixos";
               mainProgram = "zapret-turkey";
               platforms = systems;
             };
