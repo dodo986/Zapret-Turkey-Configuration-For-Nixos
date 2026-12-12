@@ -37,6 +37,9 @@
 nix run github:dodo986/Zapret-Turkey-Configuration-For-Nixos -- install
 ```
 
+If Nix keeps using an older revision of this repository, add `--refresh`
+(or pin a commit: `github:dodo986/Zapret-Turkey-Configuration-For-Nixos/<sha>`).
+
 The installer will:
 
 1. Ask for `sudo` if needed.
