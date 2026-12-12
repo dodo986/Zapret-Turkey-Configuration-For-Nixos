@@ -18,7 +18,7 @@ import urllib.request
 from datetime import datetime
 from pathlib import Path
 
-__version__ = "2.0.3"
+__version__ = "2.0.4"
 
 SHARE_DIR = Path(__file__).resolve().parent
 MODULE_SOURCE = SHARE_DIR / "module.nix"
@@ -425,23 +425,23 @@ def render_settings(
     lines.extend(
         [
             "",
-            "    # Packet strategy. Tune ttl first if sites still fail.",
+            "    # Packet strategy:",
+            '    #   "turkey" = multidisorder + sequence overlap (current default)',
+            '    #   "fake"   = older fake/ttl/md5sig strategy',
+            '    #   "custom" = use params/extraParams verbatim',
             f'    strategy = "{strategy}";',
         ]
     )
-    if ttl is not None:
-        lines.append(f"    ttl = {ttl};")
-    if autottl is not None:
-        lines.append(
-            "    # autottl overrides ttl in nfqws; only keep this if your ISP needs it."
-        )
-        lines.append(f"    autottl = {autottl};")
-    lines.extend(
-        [
-            f'    fooling = "{nix_escape(fooling)}";',
-            f"    repeats = {repeats};",
-        ]
-    )
+    if strategy == "fake":
+        if ttl is not None:
+            lines.append(f"    ttl = {ttl};")
+        if autottl is not None:
+            lines.append(
+                "    # autottl overrides ttl in nfqws; only keep this if your ISP needs it."
+            )
+            lines.append(f"    autottl = {autottl};")
+        lines.append(f'    fooling = "{nix_escape(fooling)}";')
+    lines.append(f"    repeats = {repeats};")
     if extra_params:
         lines.append(f"    extraParams = {nix_list(extra_params)};")
     lines.append("")
@@ -706,10 +706,13 @@ def cmd_install(args: argparse.Namespace) -> int:
         info(f"effective:       {len(domains)} domains")
         if normalized_excludes:
             info(f"excluded:        {', '.join(normalized_excludes)}")
-    timing = "no fixed ttl" if args.ttl is None else f"ttl={args.ttl}"
-    if args.autottl is not None:
-        timing += f", autottl={args.autottl} (overrides ttl)"
-    info(f"strategy:        {args.strategy} ({timing})")
+    if args.strategy == "fake":
+        timing = "no fixed ttl" if args.ttl is None else f"ttl={args.ttl}"
+        if args.autottl is not None:
+            timing += f", autottl={args.autottl} (overrides ttl)"
+        info(f"strategy:        fake ({timing})")
+    else:
+        info(f"strategy:        {args.strategy}")
     info(f"secure DNS:      {'yes' if not args.no_dns else 'no'}")
     info(f"firewall rules:  {'managed' if not args.no_firewall else 'left alone'}")
     info()
@@ -958,7 +961,8 @@ def cmd_doctor(args: argparse.Namespace) -> int:
 
     info()
     info("If sites still fail:")
-    info("  1. Tune services.zapret-turkey.ttl in /etc/nixos/zapret-turkey.nix.")
+    info("  1. The default `turkey` strategy splits the TLS ClientHello at byte 2.")
+    info("     If it fails, reinstall with `install --strategy fake` and tune ttl.")
     info("  2. Run `zapret-turkey blockcheck` to find working nfqws parameters.")
     info("  3. Check `journalctl -u zapret -n 50 --no-pager` for errors.")
     if not nm.exists():
@@ -1058,15 +1062,29 @@ def build_parser() -> argparse.ArgumentParser:
 
     install = subparsers.add_parser("install", help="write the NixOS module and rebuild")
     add_domain_options(install)
-    install.add_argument("--strategy", choices=["turkey", "custom"], default="turkey")
-    install.add_argument("--ttl", type=int, default=3, help="fake-packet TTL (default: 3)")
+    install.add_argument(
+        "--strategy",
+        choices=["turkey", "fake", "custom"],
+        default="turkey",
+        help="packet strategy (default: turkey; use fake if the split strategy fails)",
+    )
+    install.add_argument(
+        "--ttl",
+        type=int,
+        default=3,
+        help="fake-packet TTL, only with --strategy fake (default: 3)",
+    )
     install.add_argument(
         "--autottl",
         type=int,
         default=None,
-        help="auto-TTL delta (off by default; overrides --ttl when set)",
+        help="auto-TTL delta, only with --strategy fake (off by default; overrides --ttl)",
     )
-    install.add_argument("--fooling", default="md5sig", help="desync fooling method (default: md5sig)")
+    install.add_argument(
+        "--fooling",
+        default="md5sig",
+        help="fake-packet fooling method, only with --strategy fake (default: md5sig)",
+    )
     install.add_argument("--repeats", type=int, default=6, help="fake repeats (default: 6)")
     install.add_argument(
         "--param",

@@ -39,8 +39,67 @@ let
   nftPort = port: lib.replaceStrings [ ":" ] [ "-" ] port;
   nftUdpPorts = lib.concatStringsSep ", " (map nftPort cfg.udpPorts);
 
-  generatedParams = [
-    "--dpi-desync=${if cfg.strategy == "turkey" then "fake" else "fake,disorder2"}"
+  # Per-profile hostlist. The upstream services.zapret module appends a single
+  # --hostlist to the end of the command line, which only applies to the last
+  # --new profile. Pass the list in every profile instead.
+  hostsFile = pkgs.writeText "zapret-turkey-hosts" (
+    lib.concatStringsSep "\n" effectiveDomains + "\n"
+  );
+  excludedHostsFile = pkgs.writeText "zapret-turkey-excluded-hosts" (
+    lib.concatStringsSep "\n" excludedDomains + "\n"
+  );
+  domainFilter =
+    if cfg.bypassAll then
+      lib.optional (excludedDomains != [ ]) "--hostlist-exclude ${excludedHostsFile}"
+    else
+      lib.optional (effectiveDomains != [ ]) "--hostlist ${hostsFile}";
+
+  # Current Turkey strategy: multidisorder + a one-byte sequence overlap.
+  # This is the technique zapret2's Turkish ISP presets use for Superonline,
+  # Turk Telekom and Kablonet, and it survives SNI-based DPI.
+  tcpDesync = [
+    "--dpi-desync=multidisorder"
+    "--dpi-desync-split-pos=2"
+    "--dpi-desync-split-seqovl=1"
+  ];
+
+  # Keep Discord voice / STUN working. 443 (QUIC) is filtered by SNI, while
+  # the high ports are matched by protocol because they carry no hostname.
+  udpPortFilter = ports: lib.concatStringsSep "," (map nftPort ports);
+  voiceUdpPorts = lib.filter (port: port != "443") cfg.udpPorts;
+
+  turkeyProfiles =
+    [ ([ "--filter-tcp=443" ] ++ tcpDesync ++ domainFilter) ]
+    ++ lib.optionals cfg.httpSupport [
+      ([ "--filter-tcp=80" ] ++ tcpDesync ++ domainFilter)
+    ]
+    ++ lib.optionals (cfg.udpSupport && lib.elem "443" cfg.udpPorts) [
+      (
+        [
+          "--filter-udp=443"
+          "--dpi-desync=fake"
+        ]
+        ++ lib.optional (cfg.repeats != null) "--dpi-desync-repeats=${toString cfg.repeats}"
+        ++ domainFilter
+      )
+    ]
+    ++ lib.optionals (cfg.udpSupport && voiceUdpPorts != [ ]) [
+      (
+        [
+          "--filter-udp=${udpPortFilter voiceUdpPorts}"
+          "--filter-l7=discord,stun"
+          "--dpi-desync=fake"
+        ]
+        ++ lib.optional (cfg.repeats != null) "--dpi-desync-repeats=${toString cfg.repeats}"
+      )
+    ];
+
+  turkeyParams = lib.flatten (lib.intersperse [ "--new" ] turkeyProfiles);
+
+  # Legacy strategy kept for ISPs where the split technique does not work.
+  # The upstream module adds the hostlist at the end of the command line.
+  fakeParams = [
+    "--dpi-desync=fake"
   ]
   ++ lib.optional (cfg.ttl != null) "--dpi-desync-ttl=${toString cfg.ttl}"
   ++ lib.optional (cfg.autottl != null) "--dpi-desync-autottl=${toString cfg.autottl}"
@@ -48,6 +107,8 @@ let
   ++ [ "--dpi-desync-any-protocol" ]
   ++ lib.optional (cfg.repeats != null) "--dpi-desync-repeats=${toString cfg.repeats}"
   ++ cfg.extraParams;
+
+  generatedParams = if cfg.strategy == "turkey" then turkeyParams else fakeParams;
 
   zapretHasUdpOptions = lib.versionAtLeast lib.version "25.05pre";
   resolvedUsesSettings = lib.versionAtLeast lib.version "26.05pre";
@@ -110,12 +171,21 @@ in
     strategy = lib.mkOption {
       type = lib.types.enum [
         "turkey"
+        "fake"
         "custom"
       ];
       default = "turkey";
       description = ''
-        Packet strategy. `turkey` uses the known-good fake/TTL parameters.
-        Use `custom` together with `params` for full control.
+        Packet strategy.
+
+        `turkey` (default) uses `multidisorder` with a sequence overlap. This
+        is the technique that currently works on Superonline, Turk Telekom
+        and Kablonet. It does not use a fake TTL.
+
+        `fake` is the older `--dpi-desync=fake` strategy with `ttl`/`autottl`
+        and `fooling`. Use it only if `turkey` does not work on your line.
+
+        `custom` uses `extraParams`/`params` verbatim.
       '';
     };
 
@@ -123,9 +193,9 @@ in
       type = lib.types.nullOr lib.types.int;
       default = 3;
       description = ''
-        TTL for generated fake packets (`--dpi-desync-ttl`). Set to null to
-        omit. This is the primary knob for Turkish ISPs. It is ignored if
-        `autottl` is also set.
+        TTL for generated fake packets (`--dpi-desync-ttl`). Only used by
+        `strategy = "fake"`. Set to null to omit. It is ignored if `autottl`
+        is also set.
       '';
     };
 
@@ -133,24 +203,22 @@ in
       type = lib.types.nullOr lib.types.int;
       default = null;
       description = ''
-        Auto-TTL delta (`--dpi-desync-autottl`). Disabled by default because
-        nfqws lets it override `ttl` whenever both are present. The fixed
-        `ttl` strategy is the one that works on most Turkish ISPs; only set
-        this if you have verified your line needs auto-TTL (e.g. some mobile
-        carriers), and expect `ttl` to be ignored.
+        Auto-TTL delta (`--dpi-desync-autottl`). Only used by
+        `strategy = "fake"`. nfqws lets it override `ttl` whenever both are
+        present, so enable it only when a fixed TTL fails on your line.
       '';
     };
 
     fooling = lib.mkOption {
       type = lib.types.str;
       default = "md5sig";
-      description = "Fooling method(s) for fake packets (`--dpi-desync-fooling`). Empty string omits it.";
+      description = "Fooling method(s) for fake packets (`--dpi-desync-fooling`). Only used by `strategy = \"fake\"`. Empty string omits it.";
     };
 
     repeats = lib.mkOption {
       type = lib.types.nullOr lib.types.int;
       default = 6;
-      description = "How many times fake packets are sent (`--dpi-desync-repeats`). Set to null to omit.";
+      description = "How many times fake packets are sent (`--dpi-desync-repeats`). Used for UDP fakes and by `strategy = \"fake\"`. Set to null to omit.";
     };
 
     params = lib.mkOption {
@@ -286,16 +354,24 @@ in
           enable = true;
           configureFirewall = cfg.manageFirewall && !hasNftables;
           params = cfg.params;
+          # The turkey strategy puts a per-profile --hostlist/--hostlist-exclude
+          # inside cfg.params, because the nfqws hostlist only applies to the
+          # profile it follows. The legacy fake strategy keeps using the
+          # upstream single-profile whitelist.
           whitelist =
-            if zapretHasUdpOptions then
-              (if cfg.bypassAll then [ ] else effectiveDomains)
+            if cfg.strategy == "turkey" || cfg.bypassAll then
+              [ ]
+            else if zapretHasUdpOptions then
+              effectiveDomains
             else
-              (if cfg.bypassAll || effectiveDomains == [ ] then null else effectiveDomains);
+              (if effectiveDomains == [ ] then null else effectiveDomains);
           blacklist =
-            if zapretHasUdpOptions then
-              (if cfg.bypassAll then excludedDomains else [ ])
+            if cfg.strategy == "turkey" || !cfg.bypassAll then
+              [ ]
+            else if zapretHasUdpOptions then
+              excludedDomains
             else
-              (if cfg.bypassAll && excludedDomains != [ ] then excludedDomains else null);
+              (if excludedDomains != [ ] then excludedDomains else null);
           qnum = cfg.qnum;
           httpSupport = cfg.httpSupport;
         }

@@ -70,8 +70,10 @@ Useful installer options:
 | `--all` | Bypass every domain (no whitelist) |
 | `--domain URL` | Add your own site; URLs and wildcards are accepted |
 | `--exclude DOMAIN` | Remove a domain (and its subdomains) |
-| `--ttl N` | Tune the fake-packet TTL (default `3`) |
-| `--autottl N` | Enable auto-TTL instead of the fixed TTL (off by default) |
+| `--strategy turkey\|fake\|custom` | Packet strategy (default `turkey`) |
+| `--ttl N` | Fake-packet TTL for `--strategy fake` (default `3`) |
+| `--autottl N` | Auto-TTL for `--strategy fake` (off by default) |
+| `--fooling METHOD` | Fake-packet fooling for `--strategy fake` (default `md5sig`) |
 | `--no-dns` | Leave system DNS untouched |
 | `--no-rebuild` | Write files but do not rebuild |
 | `--dry-run` | Show what would be written/changed |
@@ -124,11 +126,11 @@ sudo nixos-rebuild switch --flake /etc/nixos#myhost
 | `extraDomains` | `[ ]` | Extra domains/URLs |
 | `excludeDomains` | `[ ]` | Domains to remove from the list |
 | `bypassAll` | `false` | Ignore the whitelist and bypass everything |
-| `strategy` | `"turkey"` | `turkey` or `custom` |
-| `ttl` | `3` | `--dpi-desync-ttl` value. Ignored when `autottl` is set |
-| `autottl` | `null` (off) | `--dpi-desync-autottl` value; overrides `ttl` when set |
-| `fooling` | `"md5sig"` | `--dpi-desync-fooling` value |
-| `repeats` | `6` | `--dpi-desync-repeats` value |
+| `strategy` | `"turkey"` | `turkey`, `fake` or `custom` |
+| `ttl` | `3` | `--dpi-desync-ttl`, only with `strategy = "fake"` |
+| `autottl` | `null` (off) | `--dpi-desync-autottl`, only with `strategy = "fake"`; overrides `ttl` |
+| `fooling` | `"md5sig"` | `--dpi-desync-fooling`, only with `strategy = "fake"` |
+| `repeats` | `6` | `--dpi-desync-repeats` for fake packets and UDP |
 | `params` | generated | Full nfqws parameter list (overrides the above) |
 | `extraParams` | `[ ]` | Extra nfqws flags appended to the generated list |
 | `qnum` | `200` | NFQUEUE number |
@@ -188,16 +190,43 @@ sudo ./install-zapret.sh
 ## Tuning
 
 Network conditions vary between Turk Telekom, Turkcell Superonline, Kablonet and
-smaller ISPs. If sites still fail after installation:
+smaller ISPs, and ISPs change their DPI regularly. The default `turkey`
+strategy sends the TLS ClientHello as a disordered pair of segments with a
+one-byte sequence overlap (`--dpi-desync=multidisorder`,
+`--dpi-desync-split-pos=2`, `--dpi-desync-split-seqovl=1`). It does not rely on
+a fake packet or a TTL, which is why it survives the current Superonline DPI.
 
-1. Open `/etc/nixos/zapret-turkey.nix`.
-2. Tune `ttl` first (try `1`, `2`, `3`, `4`, `5`, `6`, `8`). Keep `autottl`
-   unset while doing this: nfqws ignores `ttl` whenever `autottl` is present,
-   which is why auto-TTL is off by default. Many Turkish ISPs are blocked by an
-   SNI-based DPI that resets the TLS handshake, and a fixed `ttl` of `3`-`4`
-   with `fooling = "md5sig"` is what defeats it.
-3. If that does not help, run `zapret-turkey blockcheck` and copy the working
-   parameters into `params`.
+If sites still fail after installation:
+
+1. Confirm the service is running and using the expected parameters:
+
+   ```sh
+   zapret-turkey status
+   systemctl show zapret -p ExecStart --value
+   ```
+
+2. Try the legacy fake strategy. It may work if your ISP still uses an older
+   DPI:
+
+   ```sh
+   nix run github:dodo986/Zapret-Turkey-Configuration-For-Nixos -- \
+     install --strategy fake --ttl 3 --yes
+   ```
+
+   If that fails, tune the TTL (`3`, `4`, `6`, `8`) by editing
+   `/etc/nixos/zapret-turkey.nix` and running
+   `sudo nixos-rebuild switch`. Keep `autottl` unset while tuning `ttl`:
+   nfqws ignores `ttl` whenever `autottl` is present.
+
+3. If neither strategy works, run `zapret-turkey blockcheck` and copy the
+   working parameters into `params`:
+
+   ```nix
+   services.zapret-turkey.params = [
+     # paste the working nfqws parameters here
+   ];
+   ```
+
 4. Rebuild with `sudo nixos-rebuild switch`.
 5. Check the logs with `journalctl -u zapret -n 50 --no-pager`.
 
@@ -212,21 +241,26 @@ curl --resolve discord.com:443:162.159.137.232 https://discord.com
 ```
 
 If the first command returns an HTTP status and the second is reset, the block
-is SNI-based and zapret is not desyncing the ClientHello. Check that the
-service is running (`zapret-turkey status`), then tune `ttl`. If you previously
-set `autottl`, remove it before tuning `ttl`.
+is SNI-based. The current default `turkey` strategy is designed for exactly
+this case. If it does not work, use `--strategy fake` and tune `ttl` as
+described above.
 
 If DNS itself stops working, your ISP may block DNS-over-TLS on port 853. Set
 `services.zapret-turkey.secureDns = false;` (or run the installer with
 `--no-dns`) and rebuild.
 
+Older versions of this repository used `--dpi-desync=fake` with both
+`--dpi-desync-ttl` and `--dpi-desync-autottl`. nfqws lets `autottl` override
+`ttl`, so that combination did not do what it looked like. Auto-TTL is off by
+default now; it only applies to `strategy = "fake"`.
+
 You can also try a completely different desync mode without editing the module:
 
 ```nix
+services.zapret-turkey.strategy = "custom";
 services.zapret-turkey.params = [
   "--dpi-desync=fake,disorder2"
   "--dpi-desync-ttl=1"
-  "--dpi-desync-autottl=2"
   "--dpi-desync-any-protocol"
 ];
 ```
@@ -250,7 +284,10 @@ request while the real server receives the original one. The module:
 - Writes a `--hostlist` containing the selected presets and your extra domains.
 - Routes the relevant ports through NFQUEUE and lets `nfqws` decide which
   hostnames to process.
-- Uses `--dpi-desync=fake` with a low TTL by default.
+- Uses `--dpi-desync=multidisorder` with a sequence overlap by default. The
+  older `fake`+TTL strategy is still available with
+  `services.zapret-turkey.strategy = "fake"`.
+- Uses fake packets for Discord voice, STUN and QUIC on UDP.
 - Optionally rotates DNS through systemd-resolved with DNS-over-TLS.
 
 ## Disclaimer
