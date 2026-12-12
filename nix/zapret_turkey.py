@@ -18,7 +18,7 @@ import urllib.request
 from datetime import datetime
 from pathlib import Path
 
-__version__ = "2.0.2"
+__version__ = "2.0.3"
 
 SHARE_DIR = Path(__file__).resolve().parent
 MODULE_SOURCE = SHARE_DIR / "module.nix"
@@ -389,8 +389,8 @@ def render_settings(
     excludes: list[str],
     bypass_all: bool,
     strategy: str,
-    ttl: int,
-    autottl: int,
+    ttl: int | None,
+    autottl: int | None,
     fooling: str,
     repeats: int,
     extra_params: list[str],
@@ -427,8 +427,17 @@ def render_settings(
             "",
             "    # Packet strategy. Tune ttl first if sites still fail.",
             f'    strategy = "{strategy}";',
-            f"    ttl = {ttl};",
-            f"    autottl = {autottl};",
+        ]
+    )
+    if ttl is not None:
+        lines.append(f"    ttl = {ttl};")
+    if autottl is not None:
+        lines.append(
+            "    # autottl overrides ttl in nfqws; only keep this if your ISP needs it."
+        )
+        lines.append(f"    autottl = {autottl};")
+    lines.extend(
+        [
             f'    fooling = "{nix_escape(fooling)}";',
             f"    repeats = {repeats};",
         ]
@@ -697,7 +706,10 @@ def cmd_install(args: argparse.Namespace) -> int:
         info(f"effective:       {len(domains)} domains")
         if normalized_excludes:
             info(f"excluded:        {', '.join(normalized_excludes)}")
-    info(f"strategy:        {args.strategy} (ttl={args.ttl}, autottl={args.autottl})")
+    timing = "no fixed ttl" if args.ttl is None else f"ttl={args.ttl}"
+    if args.autottl is not None:
+        timing += f", autottl={args.autottl} (overrides ttl)"
+    info(f"strategy:        {args.strategy} ({timing})")
     info(f"secure DNS:      {'yes' if not args.no_dns else 'no'}")
     info(f"firewall rules:  {'managed' if not args.no_firewall else 'left alone'}")
     info()
@@ -1048,7 +1060,12 @@ def build_parser() -> argparse.ArgumentParser:
     add_domain_options(install)
     install.add_argument("--strategy", choices=["turkey", "custom"], default="turkey")
     install.add_argument("--ttl", type=int, default=3, help="fake-packet TTL (default: 3)")
-    install.add_argument("--autottl", type=int, default=2, help="auto-TTL delta (default: 2)")
+    install.add_argument(
+        "--autottl",
+        type=int,
+        default=None,
+        help="auto-TTL delta (off by default; overrides --ttl when set)",
+    )
     install.add_argument("--fooling", default="md5sig", help="desync fooling method (default: md5sig)")
     install.add_argument("--repeats", type=int, default=6, help="fake repeats (default: 6)")
     install.add_argument(

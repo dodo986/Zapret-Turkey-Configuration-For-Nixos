@@ -122,13 +122,23 @@ in
     ttl = lib.mkOption {
       type = lib.types.nullOr lib.types.int;
       default = 3;
-      description = "TTL for generated fake packets (`--dpi-desync-ttl`). Set to null to omit.";
+      description = ''
+        TTL for generated fake packets (`--dpi-desync-ttl`). Set to null to
+        omit. This is the primary knob for Turkish ISPs. It is ignored if
+        `autottl` is also set.
+      '';
     };
 
     autottl = lib.mkOption {
       type = lib.types.nullOr lib.types.int;
-      default = 2;
-      description = "Auto-TTL delta (`--dpi-desync-autottl`). Set to null to omit.";
+      default = null;
+      description = ''
+        Auto-TTL delta (`--dpi-desync-autottl`). Disabled by default because
+        nfqws lets it override `ttl` whenever both are present. The fixed
+        `ttl` strategy is the one that works on most Turkish ISPs; only set
+        this if you have verified your line needs auto-TTL (e.g. some mobile
+        carriers), and expect `ttl` to be ignored.
+      '';
     };
 
     fooling = lib.mkOption {

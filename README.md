@@ -71,6 +71,7 @@ Useful installer options:
 | `--domain URL` | Add your own site; URLs and wildcards are accepted |
 | `--exclude DOMAIN` | Remove a domain (and its subdomains) |
 | `--ttl N` | Tune the fake-packet TTL (default `3`) |
+| `--autottl N` | Enable auto-TTL instead of the fixed TTL (off by default) |
 | `--no-dns` | Leave system DNS untouched |
 | `--no-rebuild` | Write files but do not rebuild |
 | `--dry-run` | Show what would be written/changed |
@@ -124,8 +125,8 @@ sudo nixos-rebuild switch --flake /etc/nixos#myhost
 | `excludeDomains` | `[ ]` | Domains to remove from the list |
 | `bypassAll` | `false` | Ignore the whitelist and bypass everything |
 | `strategy` | `"turkey"` | `turkey` or `custom` |
-| `ttl` | `3` | `--dpi-desync-ttl` value |
-| `autottl` | `2` | `--dpi-desync-autottl` value |
+| `ttl` | `3` | `--dpi-desync-ttl` value. Ignored when `autottl` is set |
+| `autottl` | `null` (off) | `--dpi-desync-autottl` value; overrides `ttl` when set |
 | `fooling` | `"md5sig"` | `--dpi-desync-fooling` value |
 | `repeats` | `6` | `--dpi-desync-repeats` value |
 | `params` | generated | Full nfqws parameter list (overrides the above) |
@@ -190,11 +191,30 @@ Network conditions vary between Turk Telekom, Turkcell Superonline, Kablonet and
 smaller ISPs. If sites still fail after installation:
 
 1. Open `/etc/nixos/zapret-turkey.nix`.
-2. Tune `ttl` first (try `1`, `2`, `5`, `8`).
+2. Tune `ttl` first (try `1`, `2`, `3`, `4`, `5`, `6`, `8`). Keep `autottl`
+   unset while doing this: nfqws ignores `ttl` whenever `autottl` is present,
+   which is why auto-TTL is off by default. Many Turkish ISPs are blocked by an
+   SNI-based DPI that resets the TLS handshake, and a fixed `ttl` of `3`-`4`
+   with `fooling = "md5sig"` is what defeats it.
 3. If that does not help, run `zapret-turkey blockcheck` and copy the working
    parameters into `params`.
 4. Rebuild with `sudo nixos-rebuild switch`.
 5. Check the logs with `journalctl -u zapret -n 50 --no-pager`.
+
+### `ping` works but the app/browser does not
+
+DNS and ICMP can work while HTTPS is still reset by the ISP's DPI. Confirm it:
+
+```sh
+# Connecting to a Discord IP without SNI works, but with SNI it is reset
+curl -k https://162.159.137.232
+curl --resolve discord.com:443:162.159.137.232 https://discord.com
+```
+
+If the first command returns an HTTP status and the second is reset, the block
+is SNI-based and zapret is not desyncing the ClientHello. Check that the
+service is running (`zapret-turkey status`), then tune `ttl`. If you previously
+set `autottl`, remove it before tuning `ttl`.
 
 If DNS itself stops working, your ISP may block DNS-over-TLS on port 853. Set
 `services.zapret-turkey.secureDns = false;` (or run the installer with
